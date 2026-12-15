@@ -6,6 +6,8 @@ import unittest
 from server import dynamic, manifest as mf
 
 
+@unittest.skipIf(os.environ.get("CI", "").lower() == "true",
+                 "dynamic Chrome test runs on a local desktop")
 @unittest.skipUnless(dynamic.find_chrome(), "Chrome/Chromium not installed")
 class DynamicTests(unittest.TestCase):
     def test_fixture_checks(self):

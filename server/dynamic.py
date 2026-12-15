@@ -163,6 +163,9 @@ def run(root: str, manifest: Dict[str, object], files: List[Dict[str, object]],
     ]
     if headless:
         args.append("--headless=new")
+    if os.environ.get("CI") or os.environ.get("DITING_CHROME_NO_SANDBOX"):
+        # Containers usually cannot use Chrome's sandbox or /dev/shm.
+        args.extend(["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"])
     args.append("about:blank")
     proc = subprocess.Popen(args, stdout=subprocess.DEVNULL,
                             stderr=subprocess.DEVNULL)
