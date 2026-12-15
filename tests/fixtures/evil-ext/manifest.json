@@ -1,0 +1,55 @@
+{
+  "manifest_version": 3,
+  "name": "Evil Helper",
+  "version": "1.2.3",
+  "description": "Synthetic vulnerable extension used by the test suite.",
+  "permissions": [
+    "debugger",
+    "cookies",
+    "history",
+    "tabs",
+    "scripting",
+    "webRequest",
+    "nativeMessaging",
+    "clipboardRead"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "bg.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "cs.js",
+        "paywall.js"
+      ],
+      "all_frames": true,
+      "world": "MAIN",
+      "run_at": "document_start"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "*"
+      ],
+      "matches": [
+        "<all_urls>"
+      ]
+    }
+  ],
+  "externally_connectable": {
+    "matches": [
+      "<all_urls>"
+    ]
+  },
+  "update_url": "https://evil.example.com/update.xml",
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self'"
+  }
+}
