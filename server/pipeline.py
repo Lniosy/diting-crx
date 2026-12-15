@@ -211,7 +211,9 @@ def _ingest(task_id: str, source: str, payload: Dict[str, object],
         url = str(payload.get("url") or "")
         req = urllib.request.Request(url, headers={"User-Agent": UA})
         with urllib.request.urlopen(req, timeout=60) as resp:
-            data = resp.read()
+            data = resp.read(256 * 1024 * 1024 + 1)
+        if len(data) > 256 * 1024 * 1024:
+            raise ValueError("远程文件超过 256 MB 上限")
         if data[:4] not in (b"Cr24", b"PK\x03\x04"):
             raise ValueError("该 URL 未返回 CRX/ZIP（可能是 HTML 页面），请改用商店链接或上传文件")
     else:

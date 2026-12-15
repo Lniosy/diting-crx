@@ -25,6 +25,7 @@ UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
 _cache: Dict[str, tuple] = {}
 _lock = threading.Lock()
 TTL = 600
+MAX_CRX_BYTES = 256 * 1024 * 1024
 
 
 class StoreError(Exception):
@@ -251,7 +252,7 @@ def _fetch_crx(ext_id: str) -> bytes:
         UPDATE.format(id=ext_id), headers={"User-Agent": UA, "Accept": "*/*"})
     try:
         with urllib.request.urlopen(req, timeout=45) as resp:
-            data = resp.read()
+            data = resp.read(MAX_CRX_BYTES + 1)
             code = resp.status
     except urllib.error.HTTPError as exc:
         raise StoreError("商店返回 HTTP %s（扩展可能已下架或地区受限）" % exc.code)
@@ -259,6 +260,8 @@ def _fetch_crx(ext_id: str) -> bytes:
         raise StoreError("下载失败: %s" % exc)
     if code == 204 or not data:
         raise StoreError("商店返回空内容（扩展可能已下架或地区受限）")
+    if len(data) > MAX_CRX_BYTES:
+        raise StoreError("CRX 超过 256 MB 上限")
     if data[:4] not in (b"Cr24", b"PK\x03\x04"):
         raise StoreError("返回内容不是 CRX/ZIP，可能被登录墙或风控拦截")
     from . import crx

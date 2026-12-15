@@ -200,9 +200,16 @@ def run(root: str, manifest: Dict[str, object], files: List[Dict[str, object]],
                            "签名公钥与 manifest key 不匹配，可能被重新打包")
             except Exception as exc:
                 result["errors"].append("Extensions.loadUnpacked 失败: %s" % exc)
-                _check(result, "DYN001", "identify", "Chrome 拒绝加载扩展",
-                       "medium", "error", str(exc)[:300],
-                       "包本身无法被浏览器接受，静态结论需要人工复核")
+                text = str(exc)
+                if "wasn't found" in text or "not found" in text:
+                    _check(result, "DYN001", "identify",
+                           "当前 Chrome 不支持 CDP Extensions", "info", "error",
+                           "需要 Chrome 137+；请升级浏览器后重跑动态验证",
+                           "动态验证未执行，静态结论仍然有效")
+                else:
+                    _check(result, "DYN001", "identify", "Chrome 拒绝加载扩展",
+                           "medium", "error", text[:300],
+                           "包本身无法被浏览器接受，静态结论需要人工复核")
                 emit("扩展加载失败：%s" % exc)
                 return result
 
@@ -280,14 +287,22 @@ def run(root: str, manifest: Dict[str, object], files: List[Dict[str, object]],
                     path = item["path"]
                     url = "chrome-extension://%s/%s" % (ext_id, path)
                     res = page.evaluate(
-                        """async (u) => { try {
-                               const r = await fetch(u, {
-                                   cache: 'no-store',
-                                   signal: AbortSignal.timeout(3000),
-                               });
-                               const t = await r.text();
-                               return {ok: true, status: r.status, size: t.length};
-                           } catch (e) { return {ok: false, error: String(e)}; } }""",
+                        """async (u) => {
+                               const ctrl = new AbortController();
+                               const timer = setTimeout(() => ctrl.abort(), 3000);
+                               try {
+                                   const r = await fetch(u, {
+                                       cache: 'no-store',
+                                       signal: ctrl.signal,
+                                   });
+                                   const t = await r.text();
+                                   return {ok: true, status: r.status, size: t.length};
+                               } catch (e) {
+                                   return {ok: false, error: String(e)};
+                               } finally {
+                                   clearTimeout(timer);
+                               }
+                           }""",
                         url)
                     if res.get("ok"):
                         exposed.append({"path": path, "status": res["status"],
