@@ -25,8 +25,10 @@ MAX_UPLOAD = 200 * 1024 * 1024
 
 app = FastAPI(title="谛听 Diting", version=VERSION)
 app.add_middleware(
-    CORSMiddleware, allow_origins=["*"], allow_methods=["*"],
-    allow_headers=["*"])
+    CORSMiddleware,
+    allow_origins=["http://127.0.0.1:8787", "http://localhost:8787",
+                   "http://127.0.0.1:5173", "http://localhost:5173"],
+    allow_methods=["*"], allow_headers=["*"])
 
 
 class ScanUrl(BaseModel):

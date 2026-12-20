@@ -17,6 +17,7 @@ import fnmatch
 import json
 import os
 import re
+import shutil
 import socket
 import subprocess
 import tempfile
@@ -34,8 +35,8 @@ CHROME_CANDIDATES = [
     "/usr/bin/google-chrome-stable",
     "/usr/bin/chromium",
     "/usr/bin/chromium-browser",
-    "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
-    "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
+    r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+    r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
 ]
 
 SENSITIVE_RESOURCE = re.compile(
@@ -61,9 +62,32 @@ class _ProbeHandler(BaseHTTPRequestHandler):
 
 
 def find_chrome() -> str:
-    for path in CHROME_CANDIDATES:
+    """Locate a Chrome/Chromium binary, including per-user Windows installs."""
+    ordered: List[str] = []
+    for key in ("DITING_CHROME", "CHROME_PATH"):
+        value = os.environ.get(key, "").strip().strip('"')
+        if value:
+            ordered.append(value)
+    ordered.extend(CHROME_CANDIDATES)
+    local = os.environ.get("LOCALAPPDATA", "")
+    if local:
+        ordered.append(os.path.join(local, "Google", "Chrome", "Application", "chrome.exe"))
+        ordered.append(os.path.join(local, "Chromium", "Application", "chrome.exe"))
+    program_files = os.environ.get("PROGRAMFILES", "")
+    if program_files:
+        ordered.append(os.path.join(program_files, "Google", "Chrome", "Application", "chrome.exe"))
+    seen = set()
+    for path in ordered:
+        if not path or path in seen:
+            continue
+        seen.add(path)
         if os.path.isfile(path):
             return path
+    for name in ("chrome", "google-chrome", "google-chrome-stable",
+                 "chromium", "chromium-browser", "chrome.exe"):
+        found = shutil.which(name)
+        if found and os.path.isfile(found):
+            return found
     return ""
 
 

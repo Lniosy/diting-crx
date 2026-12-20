@@ -173,20 +173,20 @@ def extract_domains(text: str, limit: int = 200) -> List[str]:
 
 
 SECRET_PATTERNS: List[Tuple[str, str, str]] = [
-    ("aws_access_key", "AWS Access Key ID", r"\bAKIA[0-9A-Z]{16}\b"),
+    ("aws_access_key", "AWS 访问密钥", r"\bAKIA[0-9A-Z]{16}\b"),
     ("google_api_key", "Google API Key", r"\bAIza[0-9A-Za-z_\-]{35}\b"),
     ("github_token", "GitHub Token", r"\bgh[pousr]_[A-Za-z0-9]{36}\b"),
     ("slack_token", "Slack Token", r"\bxox[baprs]-[A-Za-z0-9\-]{10,}\b"),
     ("stripe_key", "Stripe Key", r"\b(?:sk|pk)_(?:live|test)_[A-Za-z0-9]{16,}\b"),
     ("jwt", "JSON Web Token", r"\beyJ[A-Za-z0-9_\-]{10,}\.eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\b"),
-    ("private_key", "Private Key Block",
+    ("private_key", "私钥块",
      r"-----BEGIN (?:RSA |EC |OPENSSH |PGP )?PRIVATE KEY-----"),
     ("telegram_bot", "Telegram Bot Token", r"\b\d{8,10}:[A-Za-z0-9_\-]{35}\b"),
     ("discord_webhook", "Discord Webhook",
      r"https://(?:ptb\.|canary\.)?discord(?:app)?\.com/api/webhooks/\d+/[A-Za-z0-9_\-]+"),
-    ("firebase", "Firebase Realtime DB", r"https://[a-z0-9\-]+\.firebaseio\.com"),
-    ("basic_auth_url", "Credentials in URL", r"https?://[^/\s:@]+:[^/\s:@]+@[^\s/]+"),
-    ("generic_secret", "Hardcoded Secret Assignment",
+    ("firebase", "Firebase 实时数据库", r"https://[a-z0-9\-]+\.firebaseio\.com"),
+    ("basic_auth_url", "URL 中的账号密码", r"https?://[^/\s:@]+:[^/\s:@]+@[^\s/]+"),
+    ("generic_secret", "密钥赋值",
      r"(?:api[_-]?key|apikey|secret|token|passwd|password|access[_-]?key)"
      r"[\"']?\s*[:=]\s*[\"'][A-Za-z0-9_\-./+=]{16,}[\"']"),
 ]

@@ -6,13 +6,16 @@ stream so the UI can show who is doing what.
 """
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import shutil
+import socket
 import time
 import urllib.request
 from collections import Counter
 from typing import Dict, List, Optional
+from urllib.parse import urlparse
 
 from . import (crx, db, dynamic, jsutil, llm, manifest as mf, report, static,
                webstore)
@@ -185,7 +188,7 @@ def _ingest(task_id: str, source: str, payload: Dict[str, object],
             task_dir: str, data_dir: str, emit) -> tuple:
     store: Dict[str, object] = {}
     ext_id = ""
-    if source == "webstore" or source == "url":
+    if source == "webstore":
         raw = str(payload.get("ext_id") or payload.get("url") or "")
         ext_id = webstore.parse_id(raw)
         if not ext_id:
@@ -209,13 +212,9 @@ def _ingest(task_id: str, source: str, payload: Dict[str, object],
         emit("ingest", "info", "读取样本 %d KB" % (len(data) // 1024), 10)
     elif source == "url":
         url = str(payload.get("url") or "")
-        req = urllib.request.Request(url, headers={"User-Agent": UA})
-        with urllib.request.urlopen(req, timeout=60) as resp:
-            data = resp.read(256 * 1024 * 1024 + 1)
-        if len(data) > 256 * 1024 * 1024:
-            raise ValueError("远程文件超过 256 MB 上限")
-        if data[:4] not in (b"Cr24", b"PK\x03\x04"):
-            raise ValueError("该 URL 未返回 CRX/ZIP（可能是 HTML 页面），请改用商店链接或上传文件")
+        emit("ingest", "info", "下载直链样本", 8)
+        data = _download_package(url)
+        emit("ingest", "info", "直链下载完成（%d KB）" % (len(data) // 1024), 16)
     else:
         raise ValueError("未知来源类型：%s" % source)
 
@@ -376,16 +375,74 @@ def _coverage(dyn_result: Dict[str, object]) -> List[Dict[str, str]]:
         "behaviour": "付费墙/行为画像",
         "identify": "扩展 ID 一致性",
     }
-    done = {c.get("kind") for c in dyn_result.get("checks", [])
-            if c.get("status") in ("confirmed", "blocked", "not_applicable")}
-    out = []
+    by_kind: Dict[str, List[str]] = {}
+    for check in dyn_result.get("checks", []) or []:
+        by_kind.setdefault(str(check.get("kind") or ""), []).append(
+            str(check.get("status") or ""))
+    out = [{"item": "计费与授权静态分析", "status": "已覆盖"}]
     for kind, label in covered.items():
-        out.append({"item": label,
-                    "status": "已覆盖" if kind in done else "未覆盖"})
+        statuses = by_kind.get(kind) or []
+        if any(status in ("confirmed", "blocked") for status in statuses):
+            status = "已覆盖"
+        elif any(status == "not_applicable" for status in statuses):
+            status = "不适用"
+        else:
+            status = "未覆盖"
+        out.append({"item": label, "status": status})
     out.append({"item": "消息 handler 的参数级污点追踪", "status": "未覆盖"})
     out.append({"item": "真实站点登录态下的越权测试", "status": "未覆盖"})
     out.append({"item": "商店安装链路与签名吊销状态", "status": "未覆盖"})
+    out.append({"item": "真实支付回调与服务端订单校验", "status": "未覆盖"})
     return out
+
+
+def _download_package(url: str) -> bytes:
+    _assert_fetchable(url)
+    req = urllib.request.Request(url, headers={"User-Agent": UA})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            final_url = resp.geturl() or url
+            _assert_fetchable(final_url)
+            data = resp.read(256 * 1024 * 1024 + 1)
+    except ValueError:
+        raise
+    except Exception as exc:
+        raise ValueError(_download_error(exc))
+    if len(data) > 256 * 1024 * 1024:
+        raise ValueError("远程文件超过 256 MB 上限")
+    if data[:4] not in (b"Cr24", b"PK\x03\x04"):
+        raise ValueError("该 URL 未返回 CRX/ZIP（可能是 HTML 页面），请改用商店链接或上传文件")
+    return data
+
+
+def _download_error(exc: Exception) -> str:
+    text = str(exc)
+    lowered = text.lower()
+    if "certificate" in lowered or "ssl" in lowered:
+        return "直链 HTTPS 证书校验失败，请确认地址可公开访问，或改用上传文件"
+    if "404" in text:
+        return "直链返回 404，文件不存在或已失效"
+    if "timed out" in lowered or "timeout" in lowered:
+        return "直链下载超时，请稍后重试或改用上传文件"
+    return "直链下载失败：%s" % text[:160]
+
+
+def _assert_fetchable(url: str) -> None:
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise ValueError("只接受 http/https 直链")
+    if os.environ.get("DITING_ALLOW_PRIVATE_URL") == "1":
+        return
+    host = parsed.hostname
+    try:
+        infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80))
+    except socket.gaierror as exc:
+        raise ValueError("无法解析直链主机：%s" % exc)
+    for info in infos:
+        ip = ipaddress.ip_address(info[4][0])
+        if (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved
+                or ip.is_multicast or ip.is_unspecified):
+            raise ValueError("拒绝下载内网或本机地址")
 
 
 def _fallback_summary(findings: List[Dict[str, object]], score: int,

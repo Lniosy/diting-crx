@@ -46,6 +46,24 @@ class CrxContainerTests(unittest.TestCase):
         self.assertTrue(result.info.signature_valid)
         self.assertEqual(result.info.crx_id, expected_id)
 
+    def test_nested_manifest_rebases_root(self):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("wrapper/manifest.json",
+                        '{"manifest_version": 3, "name": "__MSG_extName__",'
+                        ' "version": "1", "default_locale": "en"}')
+            zf.writestr("wrapper/_locales/en/messages.json",
+                        '{"extName": {"message": "Nested Name"}}')
+            zf.writestr("wrapper/bg.js", "console.log(1)")
+        root = os.path.join(self.tmp, "nested")
+        result = crx.unpack(buf.getvalue(), root)
+        self.assertEqual(result.manifest_path, "manifest.json")
+        self.assertTrue(os.path.isfile(os.path.join(result.root, "manifest.json")))
+        self.assertEqual([item["path"] for item in result.files if item["path"] == "bg.js"],
+                         ["bg.js"])
+        man = mf.analyze_manifest(result.root, result.manifest_path)
+        self.assertEqual(man["name"], "Nested Name")
+
     def test_zip_slip_is_contained(self):
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w") as zf:

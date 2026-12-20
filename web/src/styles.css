@@ -610,6 +610,10 @@ main {
   font-size: 12px;
 }
 
+.table-wrap {
+  overflow-x: auto;
+}
+
 .data-table th {
   text-align: left;
   font-family: var(--mono);
@@ -620,6 +624,7 @@ main {
   font-weight: 500;
   padding: 0 8px 8px;
   border-bottom: 1px solid var(--line);
+  white-space: nowrap;
 }
 
 .data-table td {

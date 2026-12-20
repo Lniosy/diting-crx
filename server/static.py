@@ -53,6 +53,8 @@ CAPABILITY_META = {
     "harvest": ("页面数据采集", "high", "批量读取输入框/剪贴板/表单内容"),
     "anti_debug": ("反调试与反分析", "low", "包含 debugger 或 devtools 检测"),
     "remote_config": ("远程配置驱动", "medium", "远端配置可改变扩展行为"),
+    "paid_billing": ("收费与授权", "medium",
+                     "扩展包含会员、许可证或试用校验，需要确认是否只在客户端判断"),
 }
 
 
@@ -160,6 +162,8 @@ def scan(root: str, files: List[Dict[str, object]],
 
     findings.extend(_secret_findings(ctx))
     findings.extend(_obfuscation_findings(ctx))
+    findings = _drop_checked_listeners(findings, ctx)
+    _locate_manifest_hits(findings, ctx)
 
     findings = _dedupe(findings)
     for idx, finding in enumerate(findings, 1):
@@ -204,7 +208,7 @@ def _weight(finding: Dict[str, object]) -> int:
     return int(round(base * factor))
 
 
-VULN_PREFIXES = ("CODE", "MSG", "EXFIL", "SEC", "SUP", "OBF")
+VULN_PREFIXES = ("CODE", "MSG", "EXFIL", "SEC", "SUP", "OBF", "BILL")
 
 
 def _score(findings: List[Dict[str, object]]) -> int:
@@ -212,6 +216,8 @@ def _score(findings: List[Dict[str, object]]) -> int:
     best: Dict[str, int] = {}
     cats: Dict[str, str] = {}
     for f in findings:
+        if "llm-refuted" in (f.get("tags") or []):
+            continue
         rid = str(f["rule_id"])
         cats[rid] = str(f["category"])
         best[rid] = max(best.get(rid, 0), int(f.get("weight", 0)))
@@ -234,12 +240,13 @@ def _score(findings: List[Dict[str, object]]) -> int:
 def _verdict(score: int, findings: List[Dict[str, object]]) -> str:
     if not findings:
         return "未发现明显风险"
+    active = [f for f in findings if "llm-refuted" not in (f.get("tags") or [])]
     critical = any(
         f.get("severity") == "critical"
-        and f.get("confidence") in ("confirmed", "likely") for f in findings)
+        and f.get("confidence") in ("confirmed", "likely") for f in active)
     confirmed_high = any(
         f.get("severity") in ("critical", "high")
-        and f.get("confidence") == "confirmed" for f in findings)
+        and f.get("confidence") == "confirmed" for f in active)
     if critical:
         return "高危"
     if score >= 55:
@@ -301,7 +308,7 @@ def _secret_findings(ctx: ScanContext) -> List[Dict[str, object]]:
             seen.add(key)
             out.append({
                 "rule_id": "SEC-" + str(hit["kind"]).upper(),
-                "title": "硬编码" + str(hit["label"]),
+                "title": "硬编码 " + str(hit["label"]),
                 "severity": "high" if hit["kind"] != "generic_secret" else "medium",
                 "category": "凭据泄露",
                 "confidence": "confirmed",
@@ -436,7 +443,107 @@ def _capabilities(ctx: ScanContext, findings) -> List[Dict[str, object]]:
         add("anti_debug", "静态发现反调试语句", "", 0)
     if "SUP001" in rule_ids:
         add("remote_config", "静态发现远程配置拉取", "", 0)
+    billing = [f for f in findings if str(f.get("rule_id", "")).startswith("BILL")]
+    if billing:
+        first = billing[0]
+        add("paid_billing",
+            "静态发现 %d 条计费/授权相关逻辑" % len(billing),
+            str(first.get("file") or ""), int(first.get("line") or 0))
     return list(out.values())
+
+
+MANIFEST_NEEDLES = {
+    "PERM001": ("host_permissions", "<all_urls>", "*://*/*"),
+    "PERM002": ("debugger",),
+    "PERM003": ("nativeMessaging",),
+    "PERM004": ("webRequest",),
+    "PERM005": ("management",),
+    "PERM006": ("proxy",),
+    "PERM007": ("cookies",),
+    "PERM008": ("history", "topSites"),
+    "PERM009": ("clipboardRead",),
+    "PERM010": ("scripting",),
+    "PERM011": ("declarativeNetRequest",),
+    "PERM012": ("manifest_version",),
+    "PERM013": ("unsafe-eval", "content_security_policy"),
+    "PERM014": ("unsafe-inline", "content_security_policy"),
+    "PERM015": ("externally_connectable",),
+    "PERM016": ("web_accessible_resources",),
+    "PERM017": ("content_scripts", "<all_urls>"),
+    "PERM018": ("world", "MAIN"),
+    "PERM019": ("all_frames",),
+    "PERM021": ("update_url",),
+    "PERM022": ("\"key\"",),
+    "PERM023": ("permissions",),
+    "PERM024": ("permissions",),
+}
+
+
+def _locate_manifest_hits(findings: List[Dict[str, object]], ctx: ScanContext) -> None:
+    manifest_path = str(ctx.manifest.get("manifest_path") or "manifest.json")
+    text = ctx.read(manifest_path)
+    if not text:
+        return
+    lines = text.splitlines()
+    for finding in findings:
+        if str(finding.get("file")) != "manifest.json":
+            continue
+        needles = MANIFEST_NEEDLES.get(str(finding.get("rule_id")), ())
+        line_no = 1
+        for needle in needles:
+            found = next((idx for idx, line in enumerate(lines, 1) if needle in line), 0)
+            if found:
+                line_no = found
+                break
+        finding["file"] = manifest_path
+        finding["line"] = line_no
+        finding["snippet"] = jsutil.snippet(text, line_no)
+
+
+def _drop_checked_listeners(findings: List[Dict[str, object]],
+                            ctx: ScanContext) -> List[Dict[str, object]]:
+    kept = []
+    for finding in findings:
+        if finding.get("rule_id") != "MSG001":
+            kept.append(finding)
+            continue
+        text = ctx.read(str(finding.get("file") or ""))
+        if text and _named_listener_checks_sender(text, int(finding.get("line") or 1)):
+            continue
+        kept.append(finding)
+    return kept
+
+
+def _named_listener_checks_sender(text: str, line: int) -> bool:
+    lines = text.splitlines()
+    if line < 1 or line > len(lines):
+        return False
+    window = "\n".join(lines[line - 1:min(len(lines), line + 2)])
+    match = re.search(r"addListener\s*\(\s*([A-Za-z_$][\w$]*)\s*\)", window)
+    if not match:
+        return False
+    name = match.group(1)
+    body = _function_body(text, name)
+    if not body:
+        return False
+    return bool(re.search(r"sender\s*\.\s*(?:id|origin|url|tab)", body))
+
+
+def _function_body(text: str, name: str) -> str:
+    patterns = (
+        r"function\s+%s\s*\(" % re.escape(name),
+        r"(?:const|let|var)\s+%s\s*=" % re.escape(name),
+        r"%s\s*=\s*(?:async\s*)?(?:function|\()" % re.escape(name),
+    )
+    start = -1
+    for pattern in patterns:
+        match = re.search(pattern, text)
+        if match:
+            start = match.start()
+            break
+    if start < 0:
+        return ""
+    return text[start:start + 1800]
 
 
 def _obfuscation_report(ctx: ScanContext) -> Dict[str, object]:

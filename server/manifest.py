@@ -142,7 +142,7 @@ def analyze_manifest(root: str, manifest_path: str) -> Dict[str, object]:
         raise ValueError("manifest.json must be a JSON object")
 
     locale = raw.get("default_locale", "")
-    messages = _load_messages(root, locale)
+    messages = _load_messages(os.path.dirname(full) or root, locale)
 
     perms = _as_list(raw.get("permissions"))
     optional = _as_list(raw.get("optional_permissions"))

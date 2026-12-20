@@ -255,7 +255,7 @@ export function Home({ health, onOpen }: { health: Health | null; onOpen: (id: s
                   <span className={`status-dot ${task.status}`} />
                   <span className="task-name">
                     <strong>{task.sample_name || "未命名样本"}</strong>
-                    <em>{task.source === "webstore" ? "商店" : "本地包"} · {formatTime(task.created_at)}</em>
+                    <em>{task.source === "webstore" ? "商店" : task.source === "url" ? "直链" : "本地包"} · {formatTime(task.created_at)}</em>
                   </span>
                   <span className="task-score">{task.status === "done" ? task.score : "—"}</span>
                   {task.status === "done" ? (
