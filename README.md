@@ -55,7 +55,7 @@ cd diting
 | 依赖 | 说明 |
 | --- | --- |
 | Python 3.9+ | 后端、规则引擎、报告 |
-| Google Chrome | 动态验证。没有 Chrome 也能跑静态部分 |
+| Google Chrome | 动态验证。没有 Chrome 也能跑静态部分。Windows 会同时查找用户目录安装的 Chrome，也可用 `DITING_CHROME` 指定路径 |
 | Node.js 18+ | 只在重新构建前端时需要；仓库已带 `web/dist` |
 
 首次运行 `start.sh` 会按需创建 `.venv` 并安装依赖。也可以手动：
@@ -78,7 +78,7 @@ python -m uvicorn server.main:app --host 127.0.0.1 --port 8787
 
 ### 3. 商店链接或扩展 ID
 
-`https://chromewebstore.google.com/detail/.../<id>`、32 位 ID、`.crx` 直链都认。
+`https://chromewebstore.google.com/detail/.../<id>`、32 位 ID、`.crx` / `.zip` 直链都认。直链会按 URL 下载，不会因为路径里碰巧有扩展 ID 就改去商店拉另一个包。
 
 ## 接上 DeepSeek
 
@@ -100,7 +100,7 @@ python -m uvicorn server.main:app --host 127.0.0.1 --port 8787
 | --- | --- | --- |
 | 拆包 | 拆包 Agent | CRX2/CRX3/ZIP 解析、RSA 验签、扩展 ID、文件清单、清单归一化 |
 | 测绘 | 测绘 Agent | 权限面、入口、WAR、`externally_connectable`、外部端点、行为画像 |
-| 静态审计 | 静态审计 Agent | 56 条规则，命中回到原始行号取证据 |
+| 静态审计 | 静态审计 Agent | 61 条规则，命中回到原始行号取证据 |
 | 动态验证 | 动态验证 Agent | 真实 Chrome 加载扩展，实测 WAR / 外部消息 / 内容脚本 / CSP / 付费墙行为 |
 | 定级 | 定级 Agent | 静态 + 动态合并去重，DeepSeek 复核误报，重新打分 |
 | 报告 | 报告 Agent | 五章 Markdown + Word，含证据、复现、修复和覆盖缺口 |
@@ -109,7 +109,7 @@ python -m uvicorn server.main:app --host 127.0.0.1 --port 8787
 
 ## 检测能力
 
-静态规则 56 条，覆盖 7 类：
+静态规则 61 条，覆盖 8 类：
 
 | 类别 | 例子 |
 | --- | --- |
@@ -120,6 +120,7 @@ python -m uvicorn server.main:app --host 127.0.0.1 --port 8787
 | 供应链 | 非商店 `update_url`、CDN 脚本、远程配置、旧版 jQuery |
 | 对抗分析 | `_0x` 混淆、`atob+eval`、反调试、动态属性调用 |
 | 行为画像 | **反付费墙**、广告拦截、指纹 API、页面自动化（能力，不是漏洞） |
+| 计费授权 | 本地会员标记、客户端许可证、本地试用期、结账地址、消息直接打开付费功能 |
 
 行为画像单独展示：比如识别到 `.paywall` / `.subscribe-wall` 选择器或动态移除订阅遮挡层，
 会记为「付费墙绕过」能力；当测试页命中扩展的注入范围时，动态验证会塞一个 `.paywall`
@@ -170,7 +171,7 @@ diting/
 │   ├── pipeline.py    六阶段编排与事件流
 │   ├── crx.py         CRX2/CRX3 解析、验签、安全解包
 │   ├── manifest.py    MV2/MV3 清单归一化
-│   ├── rules.py       56 条规则
+│   ├── rules.py       61 条规则
 │   ├── static.py      扫描、去重、评分、行为画像
 │   ├── dynamic.py     CDP 动态验证
 │   ├── webstore.py    商店搜索 / 元数据 / CRX 下载

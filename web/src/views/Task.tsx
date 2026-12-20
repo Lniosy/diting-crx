@@ -109,10 +109,10 @@ export function TaskView({ id, onBack }: { id: string; onBack: () => void }) {
           ← 返回
         </button>
         <div className="task-title">
-          <h1>{sample?.name || task.sample_name || "分析中…"}</h1>
+          <h1>{sample?.name || task.sample_name || (task.status === "failed" ? "审查失败" : "分析中…")}</h1>
           <span>
             {sample ? `v${sample.version} · V${sample.manifest_version} · ` : ""}
-            <code>{sample?.ext_id || "解析中"}</code>
+            <code>{sample?.ext_id || (task.status === "done" ? "无签名 ID" : task.status === "failed" ? "未解析" : "解析中")}</code>
           </span>
         </div>
         {task.status === "done" && <VerdictBadge verdict={task.verdict} />}
@@ -122,12 +122,24 @@ export function TaskView({ id, onBack }: { id: string; onBack: () => void }) {
           </span>
         )}
         {task.status === "failed" && <span className="verdict verdict-critical">失败</span>}
+        {task.status !== "running" && task.status !== "queued" && (
+          <button
+            className="ghost-btn"
+            onClick={async () => {
+              if (!window.confirm("删除这个审查任务？解包内容和报告会一起清掉。")) return;
+              await api.removeTask(id);
+              onBack();
+            }}
+          >
+            删除
+          </button>
+        )}
       </header>
 
       {task.status === "failed" && (
         <Panel title="任务失败" className="fail-panel">
           <p>{task.error || "未知错误"}</p>
-          <p className="muted">常见原因：包不完整、商店风控、Chrome 未安装。可以换一个样本或上传本地 CRX 重试。</p>
+          <p className="muted">请按上面的失败原因处理。直链需要能直接下载 CRX/ZIP；商店样本请用商店链接或扩展 ID；本地样本请重新上传。</p>
         </Panel>
       )}
 
@@ -340,6 +352,7 @@ export function TaskView({ id, onBack }: { id: string; onBack: () => void }) {
                 {result.endpoints.length === 0 ? (
                   <p className="muted">未从代码中提取到外部域名。</p>
                 ) : (
+                  <div className="table-wrap">
                   <table className="data-table">
                     <thead>
                       <tr>
@@ -360,6 +373,7 @@ export function TaskView({ id, onBack }: { id: string; onBack: () => void }) {
                       ))}
                     </tbody>
                   </table>
+                  </div>
                 )}
               </Panel>
             </div>
@@ -389,7 +403,9 @@ export function TaskView({ id, onBack }: { id: string; onBack: () => void }) {
                         <span className="finding-title">
                           <b>{finding.title}</b>
                           {finding.source === "dynamic" && <i className="dyn-tag">动态</i>}
-                          {finding.occurrences && finding.occurrences > 1 && (
+                          {finding.occurrences && finding.occurrences > 1 &&
+                            shown.findIndex((item) => item.rule_id === finding.rule_id) ===
+                              shown.findIndex((item) => item.id === finding.id) && (
                             <i className="occ">×{finding.occurrences}</i>
                           )}
                         </span>
@@ -495,6 +511,7 @@ export function TaskView({ id, onBack }: { id: string; onBack: () => void }) {
               </div>
 
               <Panel title="覆盖矩阵">
+                <div className="table-wrap">
                 <table className="data-table">
                   <thead>
                     <tr>
@@ -507,7 +524,7 @@ export function TaskView({ id, onBack }: { id: string; onBack: () => void }) {
                       <tr key={item.item}>
                         <td>{item.item}</td>
                         <td>
-                          <span className={`coverage ${item.status === "已覆盖" ? "on" : "off"}`}>
+                          <span className={`coverage ${item.status === "已覆盖" ? "on" : item.status === "未覆盖" ? "off" : ""}`}>
                             {item.status}
                           </span>
                         </td>
@@ -515,6 +532,7 @@ export function TaskView({ id, onBack }: { id: string; onBack: () => void }) {
                     ))}
                   </tbody>
                 </table>
+                </div>
               </Panel>
 
               <Panel title="说明">

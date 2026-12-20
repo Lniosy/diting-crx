@@ -280,7 +280,26 @@ def unpack(crx_bytes: bytes, dest: str) -> UnpackResult:
     if not manifest_path:
         raise CrxError("no manifest.json found in package")
 
-    return UnpackResult(root=dest, info=info, files=files, total_bytes=total,
+    root = dest
+    # Chrome loads the directory that directly contains manifest.json.
+    # Packages wrapped in a single folder must be rebased, and file paths
+    # rewritten so static scan and dynamic load see the same layout.
+    manifest_dir = os.path.dirname(manifest_path).replace("\\", "/")
+    if manifest_dir:
+        root = os.path.join(dest, manifest_dir)
+        prefix = manifest_dir.rstrip("/") + "/"
+        rebased = []
+        for item in files:
+            path = str(item.get("path") or "").replace("\\", "/")
+            if path.startswith(prefix):
+                cloned = dict(item)
+                cloned["path"] = path[len(prefix):]
+                rebased.append(cloned)
+        files = rebased
+        manifest_path = "manifest.json"
+        info.notes.append("已将扩展根目录定位到 %s" % manifest_dir)
+
+    return UnpackResult(root=root, info=info, files=files, total_bytes=total,
                         manifest_path=manifest_path)
 
 

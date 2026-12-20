@@ -229,10 +229,8 @@ def _m_csp_eval(m):
 
 def _m_csp_weak(m):
     csp = _csp(m)
+    # MV3 未声明 CSP 时，Chrome 默认就是 script-src 'self'，不能当成漏洞。
     if not csp:
-        if int(m.get("manifest_version", 2)) == 3:
-            return [Hit("manifest.json", 1, "未声明 content_security_policy",
-                        "使用默认策略，缺少对远程脚本的显式限制")]
         return []
     if "unsafe-inline" in csp:
         return [Hit("manifest.json", 1, csp[:200], "允许内联脚本执行")]
@@ -440,7 +438,8 @@ CODE_RULES: List[Rule] = [
         "chrome.runtime.onMessage 回调未检查 sender.id / sender.origin。",
         "其他扩展或可外部连接的页面可伪造消息，触发特权逻辑。",
         "校验 sender.id 是否等于自身，外部消息走 onMessageExternal 并验 origin。",
-        [(r"onMessage\s*\.\s*addListener\s*\(", "onMessage.addListener(")],
+        [(r"runtime\s*\.\s*onMessage\s*\.\s*addListener\s*\(",
+          "runtime.onMessage.addListener(")],
         forbid_near=r"sender\s*\.\s*(?:id|origin|url|tab)",
         window=1200, cwe="CWE-345", tags=["messaging"], confidence="possible",
         per_file=1),
@@ -472,7 +471,8 @@ CODE_RULES: List[Rule] = [
         "tabs.sendMessage 未限定 tabId 或未校验目标，可能把数据发给任意页面。",
         "敏感数据可能被非预期页面接收。",
         "限定目标 tabId 并校验 URL。",
-        [(r"tabs\s*\.\s*sendMessage\s*\(", "tabs.sendMessage(")],
+        [(r"tabs\s*\.\s*sendMessage\s*\(\s*(?:null|undefined|\*)",
+          "tabs.sendMessage(未限定标签)")],
         cwe="CWE-346", tags=["messaging"], confidence="possible"),
 
     code_rule(
@@ -599,7 +599,8 @@ CODE_RULES: List[Rule] = [
         "用于阻碍人工与自动化分析。",
         "在审查环境禁用反调试逻辑后再观察行为。",
         [(r"\bdebugger\s*;", "debugger;"),
-         (r"devtools", "devtools"),
+         (r"devtools\s*\.\s*(?:open|opened)", "devtools open check"),
+         (r"outerWidth\s*-\s*(?:window\s*\.\s*)?innerWidth", "devtools size check"),
          (r"Function\s*\.\s*prototype\s*\.\s*toString", "Function.prototype.toString")],
         cwe="CWE-506", tags=["anti-analysis"], confidence="possible"),
     code_rule(
@@ -655,7 +656,64 @@ CAPABILITY_RULES: List[Rule] = [
 ]
 
 
-ALL_RULES: List[Rule] = CODE_RULES
+BILLING_RULES: List[Rule] = [
+    code_rule(
+        "BILL001", "会员状态只存在本地", "high", "计费授权",
+        "用 chrome.storage 或本地变量保存 premium/pro/vip 状态，并据此开关付费功能。",
+        "用户或页面脚本改本地标记后，可能直接获得未付费能力。",
+        "付费状态以服务端校验为准，客户端只缓存短期票据，并校验签名与过期时间。",
+        [(r"\b(?:isPremium|isPro|isVip|paidUser|hasPaid|premiumUser|subscriptionActive)\b",
+          "本地会员标记"),
+         (r"chrome\s*\.\s*storage[\s\S]{0,80}?(?:premium|license|plan|vip|paid)",
+          "storage 中的付费字段")],
+        cwe="CWE-602", tags=["billing", "client-trust"], confidence="likely",
+        strings=True, max_hits=6),
+    code_rule(
+        "BILL002", "许可证只在客户端校验", "high", "计费授权",
+        "扩展在本地比较 license/activation key，没有看到服务端验票。",
+        "密钥格式或硬编码校验可被绕过，未购买用户也能打开收费功能。",
+        "许可证向作者服务器核验，客户端不得单独决定授权结果。",
+        [(r"\b(?:licenseKey|licenceKey|serialKey|unlockCode)\b",
+          "本地许可证字段"),
+         (r"\bactivationKey\b", "本地激活码字段"),
+         (r"\b(?:validate|verify|check)(?:License|Licence|Serial)\s*\(",
+          "本地许可证校验函数")],
+        require_near=r"(?:premium|license|licence|paid|subscri|billing|\bpro\b|\bvip\b|unlock)",
+        window=500, cwe="CWE-602", tags=["billing", "license"],
+        confidence="likely", strings=True),
+    code_rule(
+        "BILL003", "试用期只按本地时间计算", "medium", "计费授权",
+        "试用到期依赖本地日期、安装时间或 storage 里的 trial 字段。",
+        "回拨系统时间或改本地存储即可延长试用。",
+        "试用起点和剩余次数由服务端记录，客户端时间只用于展示。",
+        [(r"(?:trialEnds|trialExpiry|trial_end|trialDays|installDate|firstRunAt)",
+          "本地试用字段"),
+         (r"Date\.now\s*\(\s*\)[\s\S]{0,60}?trial|trial[\s\S]{0,60}?Date\.now\s*\(",
+          "用本地时间判断试用")],
+        cwe="CWE-602", tags=["billing", "trial"], confidence="possible",
+        strings=True),
+    code_rule(
+        "BILL004", "支付或结账地址写在扩展内", "medium", "计费授权",
+        "代码里出现 Stripe/Paddle/Gumroad 等结账或订阅接口。",
+        "扩展本身不能代替服务端确认到账；若支付成功只改本地状态，就会形成计费绕过。",
+        "支付结果只信支付商回调到自己的服务器，再由服务器签发授权。",
+        [(r"checkout\.stripe\.com|api\.stripe\.com|buy\.stripe\.com", "stripe checkout"),
+         (r"paddle\.com/checkout|gumroad\.com/l/|lemonsqueezy\.com", "hosted checkout")],
+        cwe="CWE-345", tags=["billing", "payment"], confidence="possible",
+        strings=True),
+    code_rule(
+        "BILL005", "付费功能可被消息直接打开", "high", "计费授权",
+        "消息处理里根据调用方传入的字段打开 premium/pro 功能。",
+        "其他扩展或页面若能发消息，就可以跳过付费开关。",
+        "消息里不要接受调用方自报的会员状态；每次以本地已校验的服务端票据为准。",
+        [(r"onMessage(?:External)?\s*\.\s*addListener[\s\S]{0,240}?(?:premium|isPro|license|unlock)",
+          "消息打开付费功能")],
+        cwe="CWE-345", tags=["billing", "messaging"], confidence="possible",
+        strings=True),
+]
+
+
+ALL_RULES: List[Rule] = CODE_RULES + BILLING_RULES
 
 MANIFEST_RULES: List[Rule] = [
     Rule("PERM001", "全站主机权限", "high", "权限面",
@@ -723,8 +781,8 @@ MANIFEST_RULES: List[Rule] = [
          "一旦存在注入点，攻击者可直接执行任意字符串代码。",
          "移除 unsafe-eval；确需动态执行时改为解释器。",
          cwe="CWE-693", tags=["csp"], manifest_check=_m_csp_eval),
-    Rule("PERM014", "CSP 缺失或允许内联", "medium", "清单合规",
-         "未声明 CSP 或包含 unsafe-inline。",
+    Rule("PERM014", "CSP 允许内联脚本", "medium", "清单合规",
+         "扩展页 CSP 包含 unsafe-inline。",
          "降低 XSS 利用门槛。",
          "设置 script-src 'self'；禁止 unsafe-inline。",
          cwe="CWE-693", tags=["csp"], manifest_check=_m_csp_weak),
